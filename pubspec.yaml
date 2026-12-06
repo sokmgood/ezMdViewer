@@ -1,7 +1,7 @@
 name: ez_md_viewer
 description: "Portable Markdown editor and PDF exporter for macOS and Windows."
 publish_to: none
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.13.2

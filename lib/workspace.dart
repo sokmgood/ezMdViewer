@@ -310,22 +310,80 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     notify('PDF를 내보냈습니다');
   });
 
-  Widget panel(Widget child, {bool document = false}) {
-    final scheme = Theme.of(context).colorScheme;
+  Widget workspaceBackground(Widget child) {
+    final dark = widget.dark;
+    final highlight = dark ? const Color(0xff83a7ce) : const Color(0xffffdcd9);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            document ? scheme.surface : scheme.surfaceContainer,
-            scheme.surface,
-          ],
+          stops: const [0, .52, 1],
+          colors: dark
+              ? const [Color(0xff33355c), Color(0xff171d39), Color(0xff382e50)]
+              : const [Color(0xffe7dcf8), Color(0xffeaf0ff), Color(0xffe0f3ef)],
         ),
-        borderRadius: BorderRadius.circular(23),
-        border: Border.all(color: scheme.outlineVariant),
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(23), child: child),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(.9, -.92),
+            radius: .95,
+            colors: [
+              highlight.withValues(alpha: dark ? .22 : .68),
+              highlight.withValues(alpha: 0),
+            ],
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget panel(Widget child, {bool document = false}) {
+    final dark = widget.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final colors = switch ((dark, document)) {
+      (true, true) => const [
+        Color(0xff272c4a),
+        Color(0xff1c223e),
+        Color(0xff302945),
+      ],
+      (true, false) => const [
+        Color(0xff383659),
+        Color(0xff262e4a),
+        Color(0xff253a52),
+      ],
+      (false, true) => const [
+        Color(0xfffffdff),
+        Color(0xfffafaff),
+        Color(0xffedf5fd),
+      ],
+      (false, false) => const [
+        Color(0xfff5edff),
+        Color(0xfff3f5ff),
+        Color(0xffe7f5f5),
+      ],
+    };
+    final radius = BorderRadius.circular(23);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+        borderRadius: radius,
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xff202344).withValues(alpha: dark ? .22 : .09),
+            offset: const Offset(0, 8),
+            blurRadius: 25,
+          ),
+        ],
+      ),
+      child: ClipRRect(borderRadius: radius, child: child),
     );
   }
 
@@ -339,12 +397,16 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: scheme.primary,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xffeadcff), Color(0xffc5d9fb)],
+              ),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(
+            child: const Icon(
               Icons.article_outlined,
-              color: scheme.onPrimary,
+              color: Color(0xff333057),
               size: 24,
             ),
           ),
@@ -645,6 +707,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
       child: Focus(
         autofocus: true,
         child: Scaffold(
+          backgroundColor: Colors.transparent,
           body: Column(
             children: [
               topBar(),
@@ -786,6 +849,6 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         ),
       ),
     );
-    return fileDropTarget(workspace);
+    return fileDropTarget(workspaceBackground(workspace));
   }
 }
