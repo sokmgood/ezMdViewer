@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_quill/flutter_quill.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 
 import 'file_tree.dart';
 import 'markdown_document.dart';
+import 'markdown_image.dart';
 
 export 'file_tree.dart' show isMarkdownPath;
 
@@ -433,12 +435,62 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     );
   }
 
+  Widget previewImage(Uri uri, String? title, String? alt) {
+    Widget fallback() =>
+        Text(alt?.isNotEmpty == true ? alt! : '이미지를 불러올 수 없습니다');
+    final svg = isSvgMarkdownImage(uri);
+    final data = uri.data;
+    if (data != null && data.mimeType.startsWith('image/')) {
+      final bytes = data.contentAsBytes();
+      return svg
+          ? SvgPicture.memory(
+              bytes,
+              semanticsLabel: alt,
+              errorBuilder: (_, _, _) => fallback(),
+            )
+          : Image.memory(
+              bytes,
+              semanticLabel: alt,
+              errorBuilder: (_, _, _) => fallback(),
+            );
+    }
+    if (uri.scheme == 'https' || uri.scheme == 'http') {
+      return svg
+          ? SvgPicture.network(
+              uri.toString(),
+              semanticsLabel: alt,
+              errorBuilder: (_, _, _) => fallback(),
+            )
+          : Image.network(
+              uri.toString(),
+              semanticLabel: alt,
+              errorBuilder: (_, _, _) => fallback(),
+            );
+    }
+    final currentPath = path;
+    final file = currentPath == null
+        ? null
+        : localMarkdownImage(uri, currentPath);
+    if (file == null) return fallback();
+    return svg
+        ? SvgPicture.file(
+            file,
+            semanticsLabel: alt,
+            errorBuilder: (_, _, _) => fallback(),
+          )
+        : Image.file(
+            file,
+            semanticLabel: alt,
+            errorBuilder: (_, _, _) => fallback(),
+          );
+  }
+
   Widget preview() {
     return SelectionArea(
       child: Markdown(
         key: ValueKey(path),
         data: source.text,
-        imageDirectory: path == null ? null : p.dirname(path!),
+        imageBuilder: previewImage,
         onTapLink: (_, href, _) async {
           if (href == null || path == null) return;
           final uri = Uri.tryParse(href);

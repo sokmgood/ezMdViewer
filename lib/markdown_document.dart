@@ -9,6 +9,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pdf;
 import 'package:markdown_quill/markdown_quill.dart';
 
+import 'markdown_image.dart';
+
 md.Document markdownParser() => md.Document(
   encodeHtml: false,
   extensionSet: md.ExtensionSet.gitHubFlavored,
@@ -72,7 +74,7 @@ Future<void> exportMarkdownPdf(
     title: p.basenameWithoutExtension(sourcePath),
     creator: 'ezMdViewer',
   );
-  final renderer = _PdfMarkdown(p.dirname(sourcePath));
+  final renderer = _PdfMarkdown(sourcePath, font);
   final blocks = parseMarkdown(text).expand(renderer.blocks).toList();
   document.addPage(
     pdf.MultiPage(
@@ -99,8 +101,9 @@ Future<void> exportMarkdownPdf(
 }
 
 class _PdfMarkdown {
-  _PdfMarkdown(this.directory);
-  final String directory;
+  _PdfMarkdown(this.documentPath, this.font);
+  final String documentPath;
+  final pdf.Font font;
 
   pdf.Widget paragraph(
     List<md.Node> children, {
@@ -300,12 +303,7 @@ class _PdfMarkdown {
             }
             yield pdf.Padding(
               padding: const pdf.EdgeInsets.only(bottom: 8),
-              child: pdf.Image(
-                image,
-                fit: pdf.BoxFit.contain,
-                width: 450,
-                height: 280,
-              ),
+              child: image,
             );
           }
         }
@@ -344,22 +342,38 @@ class _PdfMarkdown {
     if (run.isNotEmpty) yield run;
   }
 
-  pdf.MemoryImage? imageFor(md.Element node) {
+  pdf.Widget? imageFor(md.Element node) {
     final uri = Uri.tryParse(node.attributes['src'] ?? '');
-    if (uri == null ||
-        uri.path.isEmpty ||
-        (uri.hasScheme && uri.scheme != 'file')) {
-      return null;
-    }
+    if (uri == null) return null;
     try {
-      final filename = uri.hasScheme
-          ? uri.toFilePath()
-          : p.normalize(p.join(directory, p.joinAll(uri.pathSegments)));
-      final file = File(filename);
-      if (!file.existsSync() || file.lengthSync() > 25 * 1024 * 1024) {
+      final data = uri.data;
+      final file = localMarkdownImage(uri, documentPath);
+      const maximumBytes = 25 * 1024 * 1024;
+      final Uint8List bytes;
+      if (data != null && data.mimeType.startsWith('image/')) {
+        if (uri.toString().length > maximumBytes) return null;
+        bytes = data.contentAsBytes();
+      } else if (file != null &&
+          file.existsSync() &&
+          file.lengthSync() <= maximumBytes) {
+        bytes = file.readAsBytesSync();
+      } else {
         return null;
       }
-      return pdf.MemoryImage(file.readAsBytesSync());
+      if (isSvgMarkdownImage(uri)) {
+        return pdf.SvgImage(
+          svg: utf8.decode(bytes),
+          width: 450,
+          height: 280,
+          customFontLookup: (_, _, _) => font,
+        );
+      }
+      return pdf.Image(
+        pdf.MemoryImage(bytes),
+        fit: pdf.BoxFit.contain,
+        width: 450,
+        height: 280,
+      );
     } catch (_) {
       return null;
     }
