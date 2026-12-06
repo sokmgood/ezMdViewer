@@ -1,0 +1,86 @@
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:ez_md_viewer/workspace.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('file drop opens Markdown and protects unsaved edits', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('ezmd-drop-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final first = File('${directory.path}/first.md')
+      ..writeAsStringSync('# First');
+    final second = File('${directory.path}/second.MD')
+      ..writeAsStringSync('# Second');
+    final messages = tester.binding.defaultBinaryMessenger;
+    messages.setMockMethodCallHandler(
+      const MethodChannel('ezMdViewer/open'),
+      (_) async => null,
+    );
+    tester.view.physicalSize = const Size(1220, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: Workspace.localizationsDelegates,
+        home: Workspace(version: 'test', dark: true, onThemeChanged: (_) {}),
+      ),
+    );
+
+    final target = tester.widget<DropTarget>(find.byType(DropTarget));
+    target.onDragEntered!(
+      DropEventDetails(localPosition: Offset.zero, globalPosition: Offset.zero),
+    );
+    await tester.pump();
+    expect(find.text('Markdown 파일을 놓아 열기'), findsOneWidget);
+
+    Future<void> drop(String path) async {
+      await tester.runAsync(() async {
+        // The handler completes after the filesystem operations and any prompt.
+        await (target.onDragDone! as Future<void> Function(DropDoneDetails))(
+          DropDoneDetails(
+            files: [
+              DropItemFile('${directory.path}/ignored.txt'),
+              DropItemFile(path),
+            ],
+            localPosition: Offset.zero,
+            globalPosition: Offset.zero,
+          ),
+        );
+      });
+      await tester.pump();
+    }
+
+    await drop(first.path);
+    expect(find.text('first.md'), findsWidgets);
+    expect(find.text('Markdown 파일을 놓아 열기'), findsNothing);
+    await tester.tap(find.text('코드 수정'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField), '# Pending edit');
+    await tester.pump();
+
+    target.onDragDone!(
+      DropDoneDetails(
+        files: [DropItemFile(second.path)],
+        localPosition: Offset.zero,
+        globalPosition: Offset.zero,
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('변경 사항을 저장할까요?'), findsOneWidget);
+    await tester.tap(find.text('취소'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('# Pending edit'), findsOneWidget);
+  });
+}

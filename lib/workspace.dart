@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   String? visualNotice;
   var mode = EditorMode.preview;
   var busy = false;
+  var draggingFile = false;
   var treeWidth = 267.0;
 
   bool get dirty => source.text != saved;
@@ -92,7 +94,10 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
 
   Future<void> perform(Future<void> Function() action) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      draggingFile = false;
+    });
     try {
       await action();
     } catch (error) {
@@ -151,6 +156,60 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   });
 
   Future<void> open(String selected) => perform(() => load(selected));
+
+  Future<void> dropFiles(DropDoneDetails details) async {
+    await perform(() async {
+      for (final item in details.files.whereType<DropItemFile>()) {
+        if (isMarkdownPath(item.path) && await File(item.path).exists()) {
+          await load(item.path);
+          return;
+        }
+      }
+      notify('열 수 있는 Markdown 파일이 없습니다');
+    });
+  }
+
+  Widget fileDropTarget(Widget child) {
+    final scheme = Theme.of(context).colorScheme;
+    return DropTarget(
+      onDragEntered: (_) {
+        if (!busy) setState(() => draggingFile = true);
+      },
+      onDragExited: (_) => setState(() => draggingFile = false),
+      onDragDone: dropFiles,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          if (draggingFile && !busy)
+            IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: scheme.surface.withValues(alpha: .92),
+                  border: Border.all(color: scheme.primary, width: 2),
+                  borderRadius: BorderRadius.circular(23),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.file_open_outlined,
+                        size: 42,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Markdown 파일을 놓아 열기'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Future<void> load(String selected) async {
     final nextPath = p.normalize(p.absolute(selected));
@@ -460,7 +519,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
             ),
             const SizedBox(height: 8),
             Text(
-              '파일 탐색기에서 문서를 선택하거나 직접 열 수 있습니다.',
+              'Markdown 파일을 이 창에 끌어다 놓거나 파일 열기를 선택하세요.',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 21),
@@ -518,7 +577,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return CallbackShortcuts(
+    final workspace = CallbackShortcuts(
       bindings: {
         SingleActivator(
           LogicalKeyboardKey.keyO,
@@ -675,5 +734,6 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         ),
       ),
     );
+    return fileDropTarget(workspace);
   }
 }
