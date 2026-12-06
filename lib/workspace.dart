@@ -1,0 +1,679 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_quill/flutter_quill.dart';
+import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
+
+import 'file_tree.dart';
+import 'markdown_document.dart';
+
+export 'file_tree.dart' show isMarkdownPath;
+
+enum EditorMode { preview, visual, source }
+
+class Workspace extends StatefulWidget {
+  const Workspace({
+    super.key,
+    required this.version,
+    required this.dark,
+    required this.onThemeChanged,
+    this.initialPath,
+  });
+
+  static const localizationsDelegates = [FlutterQuillLocalizations.delegate];
+
+  final String? initialPath;
+  final String version;
+  final bool dark;
+  final ValueChanged<bool> onThemeChanged;
+
+  @override
+  State<Workspace> createState() => _WorkspaceState();
+}
+
+class _WorkspaceState extends State<Workspace> with WindowListener {
+  static const openChannel = MethodChannel('ezMdViewer/open');
+  final source = TextEditingController();
+  final visualFocus = FocusNode();
+  QuillController? visual;
+  String? path;
+  String saved = '';
+  String? visualBaseline;
+  String? visualNotice;
+  var mode = EditorMode.preview;
+  var busy = false;
+  var treeWidth = 267.0;
+
+  bool get dirty => source.text != saved;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    source.addListener(sourceChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (Platform.isMacOS) {
+        openChannel.setMethodCallHandler((call) async {
+          if (call.method == 'open' && mounted) {
+            await open(call.arguments as String);
+          }
+        });
+        final pending = await openChannel.invokeMethod<String>('takePending');
+        if (pending != null && mounted) await open(pending);
+      }
+      final initial = widget.initialPath;
+      if (initial != null && mounted) await open(initial);
+    });
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isMacOS) openChannel.setMethodCallHandler(null);
+    windowManager.removeListener(this);
+    source.dispose();
+    visualFocus.dispose();
+    visual?.dispose();
+    super.dispose();
+  }
+
+  void sourceChanged() => setState(() {});
+
+  void notify(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> perform(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await action();
+    } catch (error) {
+      notify('작업을 완료할 수 없습니다. $error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> confirmChanges() async {
+    if (!dirty) return true;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('변경 사항을 저장할까요?'),
+        content: Text(p.basename(path ?? 'Markdown 문서')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'discard'),
+            child: const Text('저장 안 함'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'save'),
+            child: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+    if (choice == 'save') {
+      await write();
+      return true;
+    }
+    return choice == 'discard';
+  }
+
+  @override
+  void onWindowClose() => perform(() async {
+    if (await confirmChanges()) await windowManager.destroy();
+  });
+
+  Future<void> pick() => perform(() async {
+    final file = await openFile(
+      initialDirectory: path == null ? null : p.dirname(path!),
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'Markdown',
+          extensions: ['md', 'markdown', 'mdown', 'mkd'],
+        ),
+      ],
+    );
+    if (file != null) await load(file.path);
+  });
+
+  Future<void> open(String selected) => perform(() => load(selected));
+
+  Future<void> load(String selected) async {
+    final nextPath = p.normalize(p.absolute(selected));
+    if (nextPath == path ||
+        !isMarkdownPath(nextPath) ||
+        !await confirmChanges()) {
+      return;
+    }
+    final text = await File(nextPath).readAsString();
+    if (!mounted) return;
+    clearVisual();
+    setState(() {
+      saved = text;
+      path = nextPath;
+      mode = EditorMode.preview;
+      source.text = text;
+    });
+  }
+
+  void clearVisual() {
+    final previous = visual;
+    if (previous != null) {
+      previous.removeListener(visualChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+    }
+    visual = null;
+    visualBaseline = null;
+    visualNotice = null;
+  }
+
+  void changeMode(EditorMode next) {
+    if (next == mode || path == null) return;
+    clearVisual();
+    if (next == EditorMode.visual) {
+      final document = visualDocument(source.text);
+      if (document == null) {
+        visualNotice = '이 문서의 일부 서식은 코드 수정에서 편집할 수 있습니다.';
+      } else {
+        visual = QuillController(
+          document: document,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+        visualBaseline = markdownFromVisual(document);
+        visual!.addListener(visualChanged);
+      }
+    }
+    setState(() => mode = next);
+  }
+
+  void visualChanged() {
+    final document = visual!.document;
+    final markdown = markdownFromVisual(document);
+    final original = visualBaseline;
+    if (markdown == original && source.text != visualStartText) {
+      source.text = visualStartText;
+    } else if (markdown != original && markdown != source.text) {
+      source.text = markdown;
+    }
+  }
+
+  String visualStartText = '';
+
+  Future<void> write() async {
+    final target = path;
+    if (target == null || !dirty) return;
+    final content = source.text;
+    final current = await File(target).readAsString();
+    if (current != saved && current != content) {
+      throw const FileSystemException(
+        '파일이 다른 앱에서 변경되었습니다. 편집 내용을 복사한 뒤 파일을 다시 열어 주세요.',
+      );
+    }
+    await File(target).writeAsString(content, flush: true);
+    if (mounted) setState(() => saved = content);
+    notify('저장했습니다');
+  }
+
+  Future<void> save() => perform(write);
+
+  Future<void> export() => perform(() async {
+    final current = path;
+    if (current == null) return;
+    final text = source.text;
+    final output = await getSaveLocation(
+      initialDirectory: p.dirname(current),
+      suggestedName: '${p.basenameWithoutExtension(current)}.pdf',
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'PDF', extensions: ['pdf']),
+      ],
+    );
+    if (output == null) return;
+    final destination = output.path.toLowerCase().endsWith('.pdf')
+        ? output.path
+        : '${output.path}.pdf';
+    await exportMarkdownPdf(text, current, destination);
+    notify('PDF를 내보냈습니다');
+  });
+
+  Widget panel(Widget child, {bool document = false}) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            document ? scheme.surface : scheme.surfaceContainer,
+            scheme.surface,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(23),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(23), child: child),
+    );
+  }
+
+  Widget topBar() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(25, 17, 25, 17),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(
+              Icons.article_outlined,
+              color: scheme.onPrimary,
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 11),
+          const Text(
+            'ezMdViewer',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+          ),
+          const Spacer(),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.light_mode_outlined, size: 16),
+                label: Text('화이트'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.dark_mode_outlined, size: 16),
+                label: Text('다크'),
+              ),
+            ],
+            selected: {widget.dark},
+            onSelectionChanged: (selection) =>
+                widget.onThemeChanged(selection.single),
+          ),
+          const SizedBox(width: 17),
+          Text(
+            'v${widget.version}',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget documentHeader() {
+    final current = path;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 17, 12),
+      child: Row(
+        children: [
+          Icon(Icons.description_outlined, color: scheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  current == null ? 'Markdown 문서' : p.basename(current),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                if (current != null)
+                  Tooltip(
+                    message: current,
+                    child: Text(
+                      p.dirname(current),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: busy || current == null ? null : export,
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+            label: const Text('PDF 내보내기'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            onPressed: busy || !dirty ? null : save,
+            icon: const Icon(Icons.save_outlined, size: 17),
+            label: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget preview() {
+    return SelectionArea(
+      child: Markdown(
+        key: ValueKey(path),
+        data: source.text,
+        imageDirectory: path == null ? null : p.dirname(path!),
+        onTapLink: (_, href, _) async {
+          if (href == null || path == null) return;
+          final uri = Uri.tryParse(href);
+          if (uri == null || uri.hasScheme || uri.path.isEmpty) return;
+          final target = p.join(p.dirname(path!), p.joinAll(uri.pathSegments));
+          if (isMarkdownPath(target)) await open(target);
+        },
+        padding: const EdgeInsets.symmetric(horizontal: 33, vertical: 24),
+        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+          p: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
+          blockSpacing: 16,
+        ),
+      ),
+    );
+  }
+
+  Widget visualEditor(QuillController controller) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QuillSimpleToolbar(
+          controller: controller,
+          config: const QuillSimpleToolbarConfig(
+            showFontFamily: false,
+            showFontSize: false,
+            showSmallButton: false,
+            showUnderLineButton: false,
+            showColorButton: false,
+            showBackgroundColorButton: false,
+            showAlignmentButtons: false,
+            showDirection: false,
+            showSubscript: false,
+            showSuperscript: false,
+            showSearchButton: false,
+            showLineHeightButton: false,
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: QuillEditor.basic(
+            controller: controller,
+            focusNode: visualFocus,
+            config: const QuillEditorConfig(
+              padding: EdgeInsets.symmetric(horizontal: 32, vertical: 22),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget editor() {
+    if (path == null) {
+      final scheme = Theme.of(context).colorScheme;
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 81,
+              height: 81,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Icon(
+                Icons.description_outlined,
+                size: 37,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Markdown 파일 열기',
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '파일 탐색기에서 문서를 선택하거나 직접 열 수 있습니다.',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 21),
+            FilledButton.icon(
+              onPressed: busy ? null : pick,
+              icon: const Icon(Icons.folder_open),
+              label: const Text('파일 열기'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (mode == EditorMode.source) {
+      return TextField(
+        key: ValueKey(path),
+        controller: source,
+        expands: true,
+        maxLines: null,
+        autocorrect: false,
+        enableSuggestions: false,
+        readOnly: busy,
+        textAlignVertical: TextAlignVertical.top,
+        style: TextStyle(
+          fontFamily: Platform.isMacOS ? 'Menlo' : 'Consolas',
+          height: 1.55,
+          fontSize: 14,
+        ),
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          contentPadding: EdgeInsets.all(24),
+        ),
+      );
+    }
+    if (mode == EditorMode.visual && visual != null) {
+      return IgnorePointer(ignoring: busy, child: visualEditor(visual!));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (visualNotice case final message?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+            child: Text(
+              message,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        Expanded(child: preview()),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.keyO,
+          meta: Platform.isMacOS,
+          control: !Platform.isMacOS,
+        ): pick,
+        SingleActivator(
+          LogicalKeyboardKey.keyS,
+          meta: Platform.isMacOS,
+          control: !Platform.isMacOS,
+        ): save,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(
+            children: [
+              topBar(),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: treeWidth,
+                        child: panel(
+                          Column(
+                            children: [
+                              Expanded(
+                                child: FileTree(
+                                  selectedPath: path,
+                                  onOpen: open,
+                                ),
+                              ),
+                              const Divider(height: 1),
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: OutlinedButton.icon(
+                                  onPressed: busy ? null : pick,
+                                  icon: const Icon(Icons.folder_open, size: 17),
+                                  label: const Text('파일 열기'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.resizeColumn,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragUpdate: (event) => setState(() {
+                            treeWidth = (treeWidth + event.delta.dx).clamp(
+                              185,
+                              350,
+                            );
+                          }),
+                          child: const SizedBox(
+                            width: 14,
+                            height: double.infinity,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: panel(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              documentHeader(),
+                              if (path != null)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    21,
+                                    0,
+                                    15,
+                                    9,
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: SegmentedButton<EditorMode>(
+                                      showSelectedIcon: false,
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: EditorMode.preview,
+                                          icon: Icon(
+                                            Icons.visibility_outlined,
+                                            size: 17,
+                                          ),
+                                          label: Text('미리보기'),
+                                        ),
+                                        ButtonSegment(
+                                          value: EditorMode.visual,
+                                          icon: Icon(
+                                            Icons.edit_outlined,
+                                            size: 17,
+                                          ),
+                                          label: Text('그냥 수정'),
+                                        ),
+                                        ButtonSegment(
+                                          value: EditorMode.source,
+                                          icon: Icon(Icons.code, size: 17),
+                                          label: Text('코드 수정'),
+                                        ),
+                                      ],
+                                      selected: {mode},
+                                      onSelectionChanged: busy
+                                          ? null
+                                          : (selection) {
+                                              visualStartText = source.text;
+                                              changeMode(selection.single);
+                                            },
+                                    ),
+                                  ),
+                                ),
+                              if (busy)
+                                const LinearProgressIndicator(minHeight: 1)
+                              else
+                                const Divider(height: 1),
+                              Expanded(child: editor()),
+                            ],
+                          ),
+                          document: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (path != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        dirty ? Icons.circle : Icons.check_circle_outline,
+                        size: 12,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        dirty ? '저장되지 않은 변경 사항' : '저장됨',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const Spacer(),
+                      const Text(
+                        'UTF-8 · Markdown',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
