@@ -15,6 +15,7 @@ import 'file_tree.dart';
 import 'markdown_document.dart';
 import 'markdown_image.dart';
 import 'markdown_link.dart';
+import 'preview_audio.dart';
 
 export 'file_tree.dart' show isMarkdownPath;
 
@@ -53,6 +54,8 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
   var busy = false;
   var draggingFile = false;
   var treeWidth = 267.0;
+  ({Uri uri, String title})? audio;
+  int linkRequest = 0;
 
   bool get dirty => source.text != saved;
 
@@ -228,6 +231,8 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     setState(() {
       saved = text;
       path = nextPath;
+      linkRequest++;
+      audio = null;
       mode = EditorMode.preview;
       source.text = text;
     });
@@ -260,7 +265,11 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
         visual!.addListener(visualChanged);
       }
     }
-    setState(() => mode = next);
+    setState(() {
+      mode = next;
+      linkRequest++;
+      audio = null;
+    });
   }
 
   void visualChanged() {
@@ -549,13 +558,18 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
           );
   }
 
-  Future<void> followLink(String? href) async {
+  Future<void> followLink(String label, String? href) async {
+    final request = ++linkRequest;
     final documentPath = path;
     final uri = href == null ? null : Uri.tryParse(href);
     if (uri == null || documentPath == null) return;
     if ((uri.scheme == 'https' || uri.scheme == 'http') &&
         uri.host.isNotEmpty) {
-      await openExternalLink(uri);
+      if (isAudioFile(uri.path) || uri.fragment == 'audio') {
+        showAudio(uri.removeFragment(), label, uri.host);
+      } else {
+        await openExternalLink(uri);
+      }
       return;
     }
     final file = localMarkdownFile(uri, documentPath);
@@ -563,12 +577,20 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     if (isMarkdownPath(file.path)) {
       await open(file.path);
     } else if (isAudioFile(file.path)) {
-      if (await file.exists()) {
-        await openExternalLink(file.absolute.uri);
+      final exists = await file.exists();
+      if (!mounted || request != linkRequest) return;
+      if (exists) {
+        showAudio(file.absolute.uri, label, p.basename(file.path));
       } else {
         notify('음원 파일을 찾을 수 없습니다. ${file.path}');
       }
     }
+  }
+
+  void showAudio(Uri uri, String label, String fallback) {
+    setState(() {
+      audio = (uri: uri, title: label.trim().isEmpty ? fallback : label.trim());
+    });
   }
 
   Future<void> openExternalLink(Uri uri) async {
@@ -577,22 +599,38 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     } catch (_) {
       // The system can reject a URL when there is no associated application.
     }
-    notify('링크를 열 수 없습니다. 기본 브라우저 또는 오디오 플레이어를 확인해 주세요.');
+    notify('링크를 열 수 없습니다. 기본 브라우저를 확인해 주세요.');
   }
 
   Widget preview() {
-    return SelectionArea(
+    final markdown = SelectionArea(
       child: Markdown(
         key: ValueKey(path),
         data: source.text,
         imageBuilder: previewImage,
-        onTapLink: (_, href, _) => followLink(href),
+        onTapLink: (label, href, _) => followLink(label, href),
         padding: const EdgeInsets.symmetric(horizontal: 33, vertical: 24),
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
           p: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
           blockSpacing: 16,
         ),
       ),
+    );
+    final currentAudio = audio;
+    return Column(
+      children: [
+        if (currentAudio != null)
+          PreviewAudio(
+            key: ValueKey(currentAudio.uri),
+            uri: currentAudio.uri,
+            title: currentAudio.title,
+            onClose: () => setState(() {
+              linkRequest++;
+              audio = null;
+            }),
+          ),
+        Expanded(child: markdown),
+      ],
     );
   }
 
