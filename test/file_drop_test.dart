@@ -12,14 +12,29 @@ void main() {
   ) async {
     final directory = Directory.systemTemp.createTempSync('ezmd-drop-');
     addTearDown(() => directory.deleteSync(recursive: true));
+    final recording = File('${directory.path}/회의 녹음.MP3')
+      ..writeAsStringSync('test recording');
     final first = File('${directory.path}/first.md')
-      ..writeAsStringSync('# First');
+      ..writeAsStringSync(
+        '# First\n\n'
+        '[로컬 음원](%ED%9A%8C%EC%9D%98%20%EB%85%B9%EC%9D%8C.MP3)\n\n'
+        '[웹 음원](https://example.com/listen?id=42)\n\n'
+        '[누락 음원](missing.wav)',
+      );
     final second = File('${directory.path}/second.MD')
       ..writeAsStringSync('# Second');
     final messages = tester.binding.defaultBinaryMessenger;
     messages.setMockMethodCallHandler(
       const MethodChannel('ezMdViewer/open'),
       (_) async => null,
+    );
+    final launchedUrls = <String>[];
+    messages.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async {
+        launchedUrls.add(call.arguments['url'] as String);
+        return true;
+      },
     );
     tester.view.physicalSize = const Size(1220, 800);
     tester.view.devicePixelRatio = 1;
@@ -59,6 +74,19 @@ void main() {
     await drop(first.path);
     expect(find.text('first.md'), findsWidgets);
     expect(find.text('Markdown 파일을 놓아 열기'), findsNothing);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('웹 음원', findRichText: true));
+      await tester.tap(find.text('로컬 음원', findRichText: true));
+      await tester.tap(find.text('누락 음원', findRichText: true));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(launchedUrls, [
+      'https://example.com/listen?id=42',
+      recording.absolute.uri.toString(),
+    ]);
+    expect(find.textContaining('음원 파일을 찾을 수 없습니다'), findsOneWidget);
+
     await tester.tap(find.text('코드 수정'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

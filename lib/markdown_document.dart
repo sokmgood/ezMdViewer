@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pdf;
 import 'package:markdown_quill/markdown_quill.dart';
 
 import 'markdown_image.dart';
+import 'markdown_link.dart';
 
 md.Document markdownParser() => md.Document(
   encodeHtml: false,
@@ -347,7 +348,7 @@ class _PdfMarkdown {
     if (uri == null) return null;
     try {
       final data = uri.data;
-      final file = localMarkdownImage(uri, documentPath);
+      final file = localMarkdownFile(uri, documentPath);
       const maximumBytes = 25 * 1024 * 1024;
       final Uint8List bytes;
       if (data != null && data.mimeType.startsWith('image/')) {

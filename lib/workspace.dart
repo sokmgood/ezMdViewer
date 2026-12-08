@@ -8,11 +8,13 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'file_tree.dart';
 import 'markdown_document.dart';
 import 'markdown_image.dart';
+import 'markdown_link.dart';
 
 export 'file_tree.dart' show isMarkdownPath;
 
@@ -532,7 +534,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
     final currentPath = path;
     final file = currentPath == null
         ? null
-        : localMarkdownImage(uri, currentPath);
+        : localMarkdownFile(uri, currentPath);
     if (file == null) return fallback();
     return svg
         ? SvgPicture.file(
@@ -547,19 +549,44 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
           );
   }
 
+  Future<void> followLink(String? href) async {
+    final documentPath = path;
+    final uri = href == null ? null : Uri.tryParse(href);
+    if (uri == null || documentPath == null) return;
+    if ((uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.isNotEmpty) {
+      await openExternalLink(uri);
+      return;
+    }
+    final file = localMarkdownFile(uri, documentPath);
+    if (file == null) return;
+    if (isMarkdownPath(file.path)) {
+      await open(file.path);
+    } else if (isAudioFile(file.path)) {
+      if (await file.exists()) {
+        await openExternalLink(file.absolute.uri);
+      } else {
+        notify('음원 파일을 찾을 수 없습니다. ${file.path}');
+      }
+    }
+  }
+
+  Future<void> openExternalLink(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // The system can reject a URL when there is no associated application.
+    }
+    notify('링크를 열 수 없습니다. 기본 브라우저 또는 오디오 플레이어를 확인해 주세요.');
+  }
+
   Widget preview() {
     return SelectionArea(
       child: Markdown(
         key: ValueKey(path),
         data: source.text,
         imageBuilder: previewImage,
-        onTapLink: (_, href, _) async {
-          if (href == null || path == null) return;
-          final uri = Uri.tryParse(href);
-          if (uri == null || uri.hasScheme || uri.path.isEmpty) return;
-          final target = p.join(p.dirname(path!), p.joinAll(uri.pathSegments));
-          if (isMarkdownPath(target)) await open(target);
-        },
+        onTapLink: (_, href, _) => followLink(href),
         padding: const EdgeInsets.symmetric(horizontal: 33, vertical: 24),
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
           p: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),

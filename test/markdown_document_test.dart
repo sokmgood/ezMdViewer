@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:ez_md_viewer/markdown_document.dart';
 import 'package:ez_md_viewer/markdown_image.dart';
+import 'package:ez_md_viewer/markdown_link.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_test/flutter_test.dart';
 
@@ -53,7 +54,7 @@ void main() {
     );
     final report = p.join(directory.path, '보고서.md');
     final image = Uri.parse('assets/sales%202026.svg?size=large#chart');
-    expect(localMarkdownImage(image, report)?.path, graph.path);
+    expect(localMarkdownFile(image, report)?.path, graph.path);
     expect(isSvgMarkdownImage(image), isTrue);
 
     final output = p.join(directory.path, 'report.pdf');
