@@ -35,6 +35,7 @@ class _FileTreeState extends State<FileTree> {
   final children = <String, Future<List<FileSystemEntity>>>{};
   final selectedKey = GlobalKey();
   int revealGeneration = 0;
+  bool revealPending = false;
 
   @override
   void initState() {
@@ -63,11 +64,11 @@ class _FileTreeState extends State<FileTree> {
   }
 
   void reveal() {
-    final generation = ++revealGeneration;
     final selected = widget.selectedPath;
+    revealGeneration++;
+    revealPending = selected != null;
     if (selected == null) return;
-    final root = p.rootPrefix(selected);
-    if (!roots.any((value) => samePath(value, root))) roots = [...roots, root];
+    includeSelectedRoot();
     var folder = p.dirname(selected);
     while (true) {
       expanded.add(keyFor(folder));
@@ -75,15 +76,31 @@ class _FileTreeState extends State<FileTree> {
       if (parent == folder) break;
       folder = parent;
     }
-    // The selected row is scrolled into view once its ancestors finish loading.
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => scrollToFile(generation),
-    );
+  }
+
+  void includeSelectedRoot() {
+    final selected = widget.selectedPath;
+    if (selected == null) return;
+    final root = p.rootPrefix(selected);
+    if (!roots.any((value) => samePath(value, root))) roots = [...roots, root];
+  }
+
+  void refresh() {
+    setState(() {
+      revealPending = false;
+      roots = filesystemRoots();
+      includeSelectedRoot();
+      children.clear();
+    });
   }
 
   void scrollToFile(int generation) {
     final target = selectedKey.currentContext;
-    if (mounted && generation == revealGeneration && target != null) {
+    if (mounted &&
+        revealPending &&
+        generation == revealGeneration &&
+        target != null) {
+      revealPending = false;
       Scrollable.ensureVisible(target, alignment: .5);
     }
   }
@@ -107,6 +124,7 @@ class _FileTreeState extends State<FileTree> {
         ? 'Macintosh HD  /'
         : p.basename(path);
     final tile = Tooltip(
+      key: ValueKey(key),
       message: path,
       child: Material(
         key: selected ? selectedKey : null,
@@ -158,6 +176,7 @@ class _FileTreeState extends State<FileTree> {
           ),
           onTap: directory
               ? () => setState(() {
+                  revealPending = false;
                   if (!expanded.remove(key)) expanded.add(key);
                 })
               : markdown
@@ -166,7 +185,7 @@ class _FileTreeState extends State<FileTree> {
         ),
       ),
     );
-    if (selected) {
+    if (selected && revealPending) {
       final generation = revealGeneration;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => scrollToFile(generation),
@@ -174,6 +193,7 @@ class _FileTreeState extends State<FileTree> {
     }
     if (!open) return tile;
     return Column(
+      key: ValueKey(key),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         tile,
@@ -231,11 +251,7 @@ class _FileTreeState extends State<FileTree> {
               const Spacer(),
               IconButton(
                 tooltip: '폴더 새로 고침',
-                onPressed: () => setState(() {
-                  roots = filesystemRoots();
-                  children.clear();
-                  reveal();
-                }),
+                onPressed: refresh,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
               ),
             ],

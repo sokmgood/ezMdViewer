@@ -12,7 +12,10 @@ Future<void> main(List<String> arguments) async {
   await windowManager.ensureInitialized();
   final preferences = SharedPreferencesAsync();
   final dark = await preferences.getBool('darkTheme') ?? true;
-  final version = (await PackageInfo.fromPlatform()).version;
+  final buildVersion = (await PackageInfo.fromPlatform()).version;
+  final version = buildVersion.endsWith('.0')
+      ? buildVersion.substring(0, buildVersion.length - 2)
+      : buildVersion;
   windowManager.waitUntilReadyToShow(
     const WindowOptions(
       size: Size(1250, 820),
