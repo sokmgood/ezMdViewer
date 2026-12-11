@@ -73,7 +73,7 @@ Future<void> exportMarkdownPdf(
   );
   final document = pdf.Document(
     title: p.basenameWithoutExtension(sourcePath),
-    creator: 'ezMdViewer',
+    creator: 'hangsang md viewer',
   );
   final renderer = _PdfMarkdown(sourcePath, font);
   final blocks = parseMarkdown(text).expand(renderer.blocks).toList();

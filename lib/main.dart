@@ -21,7 +21,7 @@ Future<void> main(List<String> arguments) async {
       size: Size(1250, 820),
       minimumSize: Size(870, 560),
       center: true,
-      title: 'ezMdViewer',
+      title: 'hangsang md viewer',
     ),
     () async {
       await windowManager.show();
@@ -78,7 +78,7 @@ class _ViewerAppState extends State<ViewerApp> {
               : const Color(0xffdedff0),
         );
     return MaterialApp(
-      title: 'ezMdViewer',
+      title: 'hangsang md viewer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,

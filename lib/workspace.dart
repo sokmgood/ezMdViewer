@@ -423,7 +423,7 @@ class _WorkspaceState extends State<Workspace> with WindowListener {
           ),
           const SizedBox(width: 11),
           const Text(
-            'ezMdViewer',
+            'hangsang md viewer',
             style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
           ),
           const Spacer(),

@@ -5,8 +5,10 @@ import 'package:ez_md_viewer/workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets(
     'file drop opens Markdown with inline audio and protects unsaved edits',
     (tester) async {

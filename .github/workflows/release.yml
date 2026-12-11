@@ -24,11 +24,11 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build macos --release
-      - run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/ezMdViewer.app ezMdViewer-macOS.zip
+      - run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/hangsangviewer.app hangsangviewer-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: ezMdViewer-macOS.zip
+          path: hangsangviewer-macOS.zip
           if-no-files-found: error
 
   windows:
@@ -45,16 +45,16 @@ jobs:
         shell: pwsh
         run: |
           $release = 'build/windows/x64/runner/Release'
-          if (!(Test-Path "$release/ezMdViewer.exe")) { throw 'Missing ezMdViewer.exe' }
+          if (!(Test-Path "$release/hangsangviewer.exe")) { throw 'Missing hangsangviewer.exe' }
           $vc = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
             Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
           if (!$vc) { throw 'Missing Visual C++ redistributable files' }
           Copy-Item "$($vc.FullName)/*.dll" $release
-          Compress-Archive -Path "$release/*" -DestinationPath ezMdViewer-Windows-x64.zip
+          Compress-Archive -Path "$release/*" -DestinationPath hangsangviewer-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: ezMdViewer-Windows-x64.zip
+          path: hangsangviewer-Windows-x64.zip
           if-no-files-found: error
 
   publish:
@@ -76,5 +76,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" downloads/*.zip --clobber
           else
-            gh release create "$GITHUB_REF_NAME" downloads/*.zip --verify-tag --title "ezMdViewer $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" downloads/*.zip --verify-tag --title "hangsang md viewer $GITHUB_REF_NAME" --generate-notes
           fi
