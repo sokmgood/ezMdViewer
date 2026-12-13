@@ -61,12 +61,21 @@ void main() {
               (_) async => null,
             );
           }
+          if (call.method == 'getCurrentPosition') return 12000;
           if (call.method == 'setSourceUrl') {
             await messages.handlePlatformMessage(
               channel,
               codec.encodeSuccessEnvelope({
                 'event': 'audio.onPrepared',
                 'value': true,
+              }),
+              null,
+            );
+            await messages.handlePlatformMessage(
+              channel,
+              codec.encodeSuccessEnvelope({
+                'event': 'audio.onDuration',
+                'value': 132000,
               }),
               null,
             );
@@ -133,6 +142,7 @@ void main() {
       await tester.pump();
       expect(playback.any((call) => call.method == 'pause'), isTrue);
       expect(find.byTooltip('재생'), findsOneWidget);
+      expect(find.text('0:12 / 2:12'), findsOneWidget);
       await tester.tap(find.byTooltip('재생'));
       await tester.pump();
       expect(playback.where((call) => call.method == 'resume'), hasLength(2));
